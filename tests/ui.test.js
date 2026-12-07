@@ -428,7 +428,7 @@ const clean = s => s.replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
   eq('подписи снова видны', await p.$$eval('#lines .lbl', ns => ns.map(n => n.textContent)), ['лист 2 мм']);
 
   // история сохраняется после перезапуска
-  await p.reload();
+  await p.waitForTimeout(300); await p.reload();
   L = (await lineTexts()).map(clean);
   eq('после перезапуска строк', L.length, 9);
   eq('после перезапуска тема', await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--acc').trim()), '#ffe08a');
@@ -447,7 +447,7 @@ const clean = s => s.replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
   const d = await pc.newPage();
   d.on('pageerror', e => errors.push('pc: ' + e.message));
   await d.goto(URL);
-  await d.evaluate(() => localStorage.clear()); await d.reload();
+  await d.evaluate(() => localStorage.clear()); await d.waitForTimeout(300); await d.reload();
   const kb = async s => { for (const ch of s) await d.keyboard.press(ch === '\n' ? 'Enter' : ch); };
   await kb('120*1,2+45*1,5\n');
   await kb('72/4\n');
@@ -485,7 +485,7 @@ const clean = s => s.replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
   // строка, созданная позавчера, при правке остаётся в своём дне и получает отметку «изм.»
   // делаем первую строку «позавчерашней» прямо в приложении (при перезагрузке оно само сохраняет историю)
   await d.evaluate(() => { const l = vis()[0]; l.at = l.upd = Date.now() - 2 * 864e5 - 3600e3; saveNow(); });
-  await d.reload();
+  await d.waitForTimeout(300); await d.reload();
   const hdrs = await d.$$eval('#lines .hdr', ns => ns.map(n => n.textContent));
   eq('ПК: старый день отдельно', hdrs.length === 2 && hdrs[1] === 'Сегодня' && /^\d\d\.\d\d\.\d{4}$/.test(hdrs[0]), true);
   await d.locator('#lines .ln').nth(0).locator('.d').first().click(); await d.keyboard.press('2'); await d.keyboard.press('Escape');
@@ -650,7 +650,7 @@ const clean = s => s.replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
   await d.fill('#dlg [data-v="0"]', '10'); await d.fill('#dlg [data-v="2"]', '4'); await d.keyboard.press('Enter');
   const TL = await dl();
   eq('ПК шаблон: строка', TL[TL.length - 1], 'Две позиции10 × 1,2 + 4 × 1,5 = 18');
-  await d.reload();
+  await d.waitForTimeout(300); await d.reload();
   eq('ПК шаблон сохранился', await d.evaluate(() => JSON.parse(localStorage.getItem('calc:settings')).tpl.length), 1);
   await d.keyboard.press('Escape');
   await d.screenshot({path: OUT + '/pc-1.png'});
@@ -660,7 +660,7 @@ const clean = s => s.replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
   eq('ПК: обычный калькулятор', await sciShown(), false);
   eq('ПК: обычный — кнопки цифр видны', await d.$eval('#gNum [data-k="7"]', n => n.getBoundingClientRect().height > 40), true);
   await d.screenshot({path: OUT + '/pc-1b-basic.png'});
-  await d.reload();
+  await d.waitForTimeout(300); await d.reload();
   eq('ПК: режим запомнился', await sciShown(), false);
   await d.click('#menuBtn'); await d.click('#dlg .mi[data-r="st"]'); await d.evaluate(() => DOC.querySelectorAll('#dlg details').forEach(x => x.open = true)); await d.click('#dlg .seg[data-s="wideSci"] button[data-v="true"]'); await d.click('#dlg .btns .pri');
   eq('ПК: с функциями из настроек', await sciShown(), true);
@@ -858,14 +858,65 @@ const clean = s => s.replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
     await fr.locator('#lines .ln:not(.draft)').first().waitFor();
     eq('врезка: после закрытия всё вернулось', clean(await fr.locator('#lines .ln:not(.draft)').first().textContent()), '5 × 5 = 25');
     await pcf.close();
+
+    // системная «Назад» на телефоне внутри лаунчера: закрывает окна, с главного экрана — к плиткам
+    const phf = await browser.newContext({viewport: {width: 393, height: 780}, isMobile: true, hasTouch: true});
+    const h = await phf.newPage();
+    h.on('pageerror', e => errors.push('назад: ' + e.message));
+    const tiles = process.argv[4].replace(/[^/]*$/, '');
+    await h.goto(tiles); await h.goto(process.argv[4]);
+    const f = h.frameLocator('#app');
+    await f.locator('#lines').waitFor({state: 'attached'}); await h.waitForTimeout(400);
+    const F = () => h.frames().find(x => x !== h.mainFrame());
+    await F().evaluate(() => { for (const k of ['7', '×', '8']) key(k); key('='); });
+    const back = async () => { await h.evaluate(() => history.back()); await h.waitForTimeout(400); };
+    const shown = () => F().evaluate(() => ({dlg: !$('#dlg').classList.contains('hidden'), help: !$('#helpView').classList.contains('hidden'), search: !$('#search').classList.contains('hidden'), pick: !!picked}));
+    const none = {dlg: false, help: false, search: false, pick: false};
+    const inApp = () => h.url() === process.argv[4];
+    await f.locator('#menuBtn').tap();
+    eq('назад: меню открыто', (await shown()).dlg, true);
+    await back();
+    eq('назад: меню закрыто, остались в приложении', [await shown(), inApp()], [none, true]);
+    await f.locator('#menuBtn').tap(); await f.locator('#dlg .mi[data-r="help"]').tap(); await h.waitForTimeout(400);
+    eq('назад: справка открыта из меню', await shown(), {...none, help: true});
+    await back();
+    eq('назад: справка закрыта', [await shown(), inApp()], [none, true]);
+    await f.locator('#menuBtn').tap(); await f.locator('#dlg .mi[data-r="st"]').tap();
+    eq('назад: настройки открыты', (await shown()).dlg, true);
+    await back();
+    eq('назад: настройки закрыты', [await shown(), inApp()], [none, true]);
+    await f.locator('#findBtn').tap();
+    eq('назад: поиск открыт', (await shown()).search, true);
+    await back();
+    eq('назад: поиск закрыт', [await shown(), inApp()], [none, true]);
+    await F().evaluate(() => { lastTap = null; });
+    await f.locator('#lines .ln:not(.draft)').first().locator('.res').tap();
+    await f.locator('#lines .ln:not(.draft)').first().dispatchEvent('contextmenu');
+    await f.locator('#dlg .mi[data-r="sel"]').tap();
+    eq('назад: режим выбора строк', await shown(), {...none, pick: true});
+    await f.locator('#selBar [data-s="del"]').tap();
+    eq('назад: подтверждение поверх выбора', await shown(), {...none, dlg: true, pick: true});
+    await back();
+    eq('назад: подтверждение закрыто, выбор остался', await shown(), {...none, pick: true});
+    await back();
+    eq('назад: выбор закрыт', [await shown(), inApp()], [none, true]);
+    // закрытие кнопками не оставляет лишних записей
+    await f.locator('#menuBtn').tap(); await f.locator('#dlg').tap({position: {x: 5, y: 5}}); await h.waitForTimeout(300);
+    await f.locator('#findBtn').tap(); await f.locator('#qClose').tap(); await h.waitForTimeout(300);
+    await f.locator('#menuBtn').tap(); await f.locator('#dlg .mi[data-r="help"]').tap(); await h.waitForTimeout(300);
+    await f.locator('#helpClose').tap(); await h.waitForTimeout(300);
+    eq('назад: всё закрыто кнопками', await shown(), none);
+    await back();
+    eq('назад: с главного экрана — сразу к плиткам', h.url(), tiles);
+    await phf.close();
   }
 
   // офлайн-кэш: сервис-воркер установлен, кэш с префиксом calc-
-  await d.reload();
+  await d.waitForTimeout(300); await d.reload();
   await d.waitForFunction(() => navigator.serviceWorker.controller !== null || navigator.serviceWorker.ready, null, {timeout: 5000});
   await d.evaluate(() => navigator.serviceWorker.ready);
   await d.waitForTimeout(800);
-  eq('кэш', await d.evaluate(async () => (await caches.keys()).filter(k => k.startsWith('calc-'))), ['calc-5.3']);
+  eq('кэш', await d.evaluate(async () => (await caches.keys()).filter(k => k.startsWith('calc-'))), ['calc-5.4']);
   eq('справка в офлайн-кэше', await d.evaluate(async () => !!(await (await caches.open((await caches.keys()).find(k => k.startsWith('calc-')))).match('help.part'))), true);
 
   eq('ошибок JS нет', errors, []);

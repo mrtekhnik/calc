@@ -276,7 +276,7 @@ body.m-line #mFab{display:flex;position:absolute;left:4px;top:50%;transform:tran
 <script src="core.js"></script>
 <script>
 'use strict';
-const APP_VERSION='5.3',APP_DATE='28.11.2026';
+const APP_VERSION='5.4',APP_DATE='07.12.2026';
 const C=window.CalcCore;
 // DOC/WIN — документ и окно, где сейчас показан калькулятор (основное окно или мини-окно поверх всех окон)
 let DOC=document,WIN=window;
@@ -966,8 +966,8 @@ new ResizeObserver(()=>{if(ed.id==='draft')scrollBottom();}).observe($('#tape'))
 /* ---------- выбор строк: два режима — «посчитать» (сумма, среднее…) и «действия» (удалить, копировать…) ---------- */
 let picked=null; // Set номеров выделенных строк или null
 let pickMode='calc',pickAnchor=null; // 'calc' | 'act'; pickAnchor — последняя нажатая строка (для Shift+клик)
-function startPick(id,mode){leaveEdit();pickMode=mode||'calc';picked=new Set(id?[id]:[]);pickAnchor=id||null;DOC.body.classList.add('picking');changed();}
-function stopPick(){picked=null;pickAnchor=null;DOC.body.classList.remove('picking');$('#selBar').classList.add('hidden');render();}
+function startPick(id,mode){navOpen('pick');leaveEdit();pickMode=mode||'calc';picked=new Set(id?[id]:[]);pickAnchor=id||null;DOC.body.classList.add('picking');changed();}
+function stopPick(){navClosed('pick');picked=null;pickAnchor=null;DOC.body.classList.remove('picking');$('#selBar').classList.add('hidden');render();}
 function togglePick(id,range){
   const V=vis().filter(matches).map(l=>l.id);
   if(range&&pickAnchor&&V.includes(pickAnchor)){ // Shift+клик — всё от прошлой нажатой строки до этой
@@ -1508,11 +1508,46 @@ function onKey(e){
 }
 document.addEventListener('keydown',onKey);
 
+/* ---------- системная «Назад» (Android): закрывает открытые окна, а не приложение ----------
+   Каждый открытый слой (окно, справка, поиск, выбор строк) — запись в истории, только в ответ на касание.
+   «Назад» → popstate → закрыть верхний слой. Закрытие кнопкой → history.back() (запись снимается, popstate пропускается).
+   Запись-«пол» при запуске не ставится: с главного экрана «Назад» сразу ведёт из приложения (в лаунчере — к плиткам). */
+const nav={stack:[],pend:0,ignore:0,fromPop:false,queue:[]};
+function navOpen(layer){
+  if(DOC!==document||nav.stack.includes(layer))return; // в мини-окне ПК кнопки «Назад» нет
+  if(nav.pend>0){nav.pend--;nav.stack.push(layer);return;} // окно сменилось другим — запись та же
+  const ua=navigator.userActivation;if(ua&&!ua.isActive)return; // только в ответ на касание
+  if(nav.ignore>0){if(!nav.queue.includes(layer))nav.queue.push(layer);return;} // запись ставится, когда закончится history.back()
+  try{history.pushState({calcLayer:layer},'');nav.stack.push(layer);}catch(e){}
+}
+function navClosed(layer){
+  if(nav.fromPop)return;
+  const q=nav.queue.indexOf(layer);if(q>=0){nav.queue.splice(q,1);return;}
+  const i=nav.stack.lastIndexOf(layer);if(i<0)return;
+  nav.stack.splice(i,1);nav.pend++;
+  setTimeout(()=>{if(nav.pend>0){nav.pend--;nav.ignore++;history.back();}},0);
+}
+window.addEventListener('popstate',()=>{
+  if(nav.ignore>0){
+    nav.ignore--;
+    if(!nav.ignore)for(const l of nav.queue.splice(0))try{history.pushState({calcLayer:l},'');nav.stack.push(l);}catch(e){}
+    return;
+  }
+  const layer=nav.stack.pop();if(!layer)return;
+  nav.fromPop=true;
+  try{
+    if(layer==='dlg'){if(!$('#dlg').classList.contains('hidden'))closeDlg(null);}
+    else if(layer==='help')closeHelp();
+    else if(layer==='search'){if(!$('#search').classList.contains('hidden'))closeSearch();}
+    else if(layer==='pick'){if(picked)stopPick();}
+  }finally{nav.fromPop=false;}
+});
+
 /* ---------- окна ---------- */
 let dlgResolve=null;
-function openDlg(html){lastTap=null;dlgGrow();const b=$('#dlg .box');b.innerHTML=html;$('#dlg').classList.remove('hidden');b.scrollTop=0;return new Promise(r=>dlgResolve=r);}
+function openDlg(html){lastTap=null;dlgGrow();navOpen('dlg');const b=$('#dlg .box');b.innerHTML=html;$('#dlg').classList.remove('hidden');b.scrollTop=0;return new Promise(r=>dlgResolve=r);}
 function closeDlg(v){const f=DOC.activeElement;if(f&&f.closest&&f.closest('#dlg'))f.blur(); // фокус из окна — обратно калькулятору
-  $('#dlg').classList.add('hidden');const r=dlgResolve;dlgResolve=null;if(r)r(v);dlgShrink();}
+  $('#dlg').classList.add('hidden');navClosed('dlg');const r=dlgResolve;dlgResolve=null;if(r)r(v);dlgShrink();}
 $('#dlg').addEventListener('click',e=>{
   if(e.target.id==='dlg'){closeDlg(null);return;}
   const b=e.target.closest('[data-r]');if(b&&b.closest('#dlg .box')&&!b.closest('.live'))closeDlg(b.dataset.r);
@@ -1865,10 +1900,10 @@ async function restoreBackup(){
 
 /* ---------- поиск ---------- */
 function openSearch(){
-  $('#search').classList.remove('hidden');const q=$('#q');q.focus();q.select();
+  navOpen('search');$('#search').classList.remove('hidden');const q=$('#q');q.focus();q.select();
 }
 function closeSearch(){
-  $('#q').blur();$('#search').classList.add('hidden');query='';$('#q').value='';$('#qCnt').textContent='';
+  navClosed('search');$('#q').blur();$('#search').classList.add('hidden');query='';$('#q').value='';$('#qCnt').textContent='';
   render();scrollBottom();
 }
 $('#findBtn').onclick=()=>$('#search').classList.contains('hidden')?openSearch():closeSearch();
@@ -2070,12 +2105,13 @@ function applySettings(){
 }
 // Справка — отдельный файл help.part (кэшируется для офлайна)
 async function openHelp(){
+  navOpen('help'); // сразу, до загрузки справки — пока жива запись окна меню
   const v=$('#helpView'),b=v.querySelector('.hb');
   if(!b.childElementCount){try{b.innerHTML=await (await fetch('help.part')).text();}catch(e){b.textContent='Справка недоступна: нет сети и нет сохранённой копии.';}}
   v.classList.remove('hidden');b.scrollTop=0;
 }
 function helpAll(open){$('#helpView .hb').querySelectorAll('details').forEach(d=>d.open=open);}
-const closeHelp=()=>$('#helpView').classList.add('hidden');
+const closeHelp=()=>{navClosed('help');$('#helpView').classList.add('hidden');};
 
 /* ---------- запуск ---------- */
 load();applyTheme();applyDims();applyWide();
