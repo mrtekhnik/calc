@@ -911,12 +911,67 @@ const clean = s => s.replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
     await phf.close();
   }
 
+  // резервная копия: одна кнопка, способ записи — по возможностям браузера
+  {
+    const ex = await browser.newContext({viewport: {width: 393, height: 780}, isMobile: true, hasTouch: true, acceptDownloads: true});
+    await ex.addInitScript(() => {
+      window.__mode = 'none'; window.__log = [];
+      const real = {canShare: navigator.canShare, share: navigator.share};
+      Object.defineProperty(window, 'showSaveFilePicker', {configurable: true, get() {
+        if (!['picker', 'cancel', 'fail', 'wfail'].includes(window.__mode)) return undefined;
+        return async o => {
+          window.__log.push('picker:' + o.suggestedName);
+          if (window.__mode === 'cancel') throw new DOMException('cancel', 'AbortError');
+          if (window.__mode === 'fail') throw new DOMException('нет доступа', 'SecurityError');
+          return {name: o.suggestedName, createWritable: async () => ({write: async x => { if (window.__mode === 'wfail') throw new Error('диск полон'); window.__written = x; }, close: async () => window.__log.push('closed')})};
+        };
+      }});
+      Object.defineProperty(navigator, 'canShare', {configurable: true, get() { return ['share', 'sharefail'].includes(window.__mode) ? (d => !!(d && d.files)) : undefined; }});
+      Object.defineProperty(navigator, 'share', {configurable: true, get() { return ['share', 'sharefail'].includes(window.__mode) ? (async d => { if (window.__mode === 'sharefail') throw new DOMException('x', 'NotAllowedError'); window.__shared = await d.files[0].text(); window.__log.push('share:' + d.files[0].name); }) : undefined; }});
+    });
+    const e = await ex.newPage();
+    e.on('pageerror', x => errors.push('экспорт: ' + x.message));
+    await e.goto(process.argv[2]); await e.evaluate(() => localStorage.clear()); await e.reload();
+    await e.evaluate(() => { for (const k of ['6', '×', '7']) key(k); key('='); });
+    const nameRe = /^calc-\d{4}-\d\d-\d\d_\d\d-\d\d\.json$/;
+    const run = async mode => {
+      await e.evaluate(m => { window.__mode = m; window.__log = []; window.__written = window.__shared = undefined; S.lastBackup = 0; }, mode);
+      await e.locator('#menuBtn').tap(); await e.locator('#dlg .mi[data-r="bk"]').tap(); await e.waitForTimeout(400);
+    };
+    const st = () => e.evaluate(() => ({log: window.__log, last: !!S.lastBackup, toast: (DOC.querySelector('#toast') || {}).textContent || ''}));
+    await e.locator('#menuBtn').tap();
+    eq('экспорт: в меню одна кнопка копии', await e.$$eval('#dlg .mi', ns => ns.filter(n => /резервн|экспорт|сохранить как|отправить/i.test(n.textContent) && !/восстановить/i.test(n.textContent)).map(n => n.textContent)), ['Создать резервную копию']);
+    await e.locator('#dlg').tap({position: {x: 5, y: 5}}); await e.waitForTimeout(300);
+    await run('picker'); let S1 = await st();
+    eq('экспорт: «Сохранить как…» — имя с датой и временем', nameRe.test(S1.log[0].slice(7)), true);
+    const J = JSON.parse(await e.evaluate(() => window.__written));
+    eq('экспорт: файл корректный', [J.app, J.ver, J.lines.length], ['calc', await e.evaluate(() => APP_VERSION), 1]);
+    eq('экспорт: файл читается восстановлением', await e.evaluate(t => !parseBackup(t).err, JSON.stringify(J)), true);
+    eq('экспорт: дата копии обновлена', S1.last, true);
+    await run('cancel'); S1 = await st();
+    eq('экспорт: отмена — тихо, дата не меняется', [S1.last, S1.log.length, await e.isVisible('#dlg')], [false, 1, false]);
+    const [dl1] = await Promise.all([e.waitForEvent('download'), run('fail')]);
+    eq('экспорт: сбой окна — скачивание', [nameRe.test(dl1.suggestedFilename()), (await st()).last], [true, true]);
+    await run('wfail');
+    eq('экспорт: ошибка записи — окно с причиной', [await e.isVisible('#dlg'), (await e.textContent('#dlg')).includes('диск полон')], [true, true]);
+    const [dl2] = await Promise.all([e.waitForEvent('download'), e.locator('#dlg .btns [data-r="ok"]').tap()]);
+    eq('экспорт: из окна ошибки — скачивание', nameRe.test(dl2.suggestedFilename()), true);
+    await run('share'); S1 = await st();
+    eq('экспорт: только «Поделиться»', [S1.log.length, nameRe.test(S1.log[0].slice(6)), JSON.parse(await e.evaluate(() => window.__shared)).app, S1.last], [1, true, 'calc', true]);
+    const [dl3] = await Promise.all([e.waitForEvent('download'), run('sharefail')]);
+    eq('экспорт: сбой «Поделиться» — скачивание', nameRe.test(dl3.suggestedFilename()), true);
+    const [dl4] = await Promise.all([e.waitForEvent('download'), run('none')]);
+    eq('экспорт: ничего нет — скачивание', [nameRe.test(dl4.suggestedFilename()), (await st()).last], [true, true]);
+    eq('экспорт: скачанный файл корректный', JSON.parse(require('fs').readFileSync(await dl4.path(), 'utf8')).app, 'calc');
+    await ex.close();
+  }
+
   // офлайн-кэш: сервис-воркер установлен, кэш с префиксом calc-
   await d.waitForTimeout(300); await d.reload();
   await d.waitForFunction(() => navigator.serviceWorker.controller !== null || navigator.serviceWorker.ready, null, {timeout: 5000});
   await d.evaluate(() => navigator.serviceWorker.ready);
   await d.waitForTimeout(800);
-  eq('кэш', await d.evaluate(async () => (await caches.keys()).filter(k => k.startsWith('calc-'))), ['calc-5.4']);
+  eq('кэш', await d.evaluate(async () => (await caches.keys()).filter(k => k.startsWith('calc-'))), ['calc-5.5']);
   eq('справка в офлайн-кэше', await d.evaluate(async () => !!(await (await caches.open((await caches.keys()).find(k => k.startsWith('calc-')))).match('help.part'))), true);
 
   eq('ошибок JS нет', errors, []);

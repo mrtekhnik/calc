@@ -13,7 +13,7 @@ const sorted = a => a.slice().sort();
   const errors = [];
   const device = async (name, connect) => {
     const ctx = await browser.newContext({viewport: {width: 1280, height: 720}});
-    await ctx.addInitScript(([api, c]) => { localStorage.setItem('mrtekhnik.sync.api', api); if (c) localStorage.setItem('mrtekhnik.sync', JSON.stringify({repo: 'mrtekhnik/sync', token: 'test-token'})); }, [MOCK, connect]);
+    await ctx.addInitScript(([api, c]) => { localStorage.setItem('mrtekhnik.sync.api', api); try { delete window.showSaveFilePicker; Object.defineProperty(window, 'showSaveFilePicker', {value: undefined, configurable: true}); } catch (e) {} /* резервная копия — скачиванием (окно «Сохранить как…» в тесте не нажать) */ if (c) localStorage.setItem('mrtekhnik.sync', JSON.stringify({repo: 'mrtekhnik/sync', token: 'test-token'})); }, [MOCK, connect]);
     const p = await ctx.newPage();
     p.on('pageerror', e => errors.push(name + ': ' + e.message));
     await p.goto(URL);

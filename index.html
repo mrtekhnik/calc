@@ -276,7 +276,7 @@ body.m-line #mFab{display:flex;position:absolute;left:4px;top:50%;transform:tran
 <script src="core.js"></script>
 <script>
 'use strict';
-const APP_VERSION='5.4',APP_DATE='07.12.2026';
+const APP_VERSION='5.5',APP_DATE='07.12.2026';
 const C=window.CalcCore;
 // DOC/WIN — документ и окно, где сейчас показан калькулятор (основное окно или мини-окно поверх всех окон)
 let DOC=document,WIN=window;
@@ -1842,12 +1842,45 @@ async function syncOnce(cfg){
 }
 
 /* ---------- резервная копия ---------- */
-function backupData(){return {app:'calc',v:1,date:now(),lines:lines.filter(l=>!l.tmp).map(cleanLine),tpl:S.tpl||[],tplTomb:S.tplTomb||{}};}
-function makeBackup(){
-  const d=new Date(),name=`calc-${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}.json`;
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(backupData())],{type:'application/json'}));a.download=name;
-  document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
-  S.lastBackup=now();saveNow();toast('Резервная копия сохранена: '+name);
+function backupData(){return {app:'calc',v:1,ver:APP_VERSION,date:now(),lines:lines.filter(l=>!l.tmp).map(cleanLine),tpl:S.tpl||[],tplTomb:S.tplTomb||{}};}
+function backupName(){const d=new Date(),z=n=>String(n).padStart(2,'0');return `calc-${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}_${z(d.getHours())}-${z(d.getMinutes())}.json`;}
+const backupText=()=>JSON.stringify(backupData());
+// Три способа записи — им нужны только готовые данные и имя
+function writeDownload(text,name){
+  const a=DOC.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'application/json'}));a.download=name;
+  DOC.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
+async function writeHandle(h,text){const w=await h.createWritable();await w.write(text);await w.close();}
+const backupDone=msg=>{S.lastBackup=now();saveNow();toast(msg);};
+// Одна кнопка «Создать резервную копию»: способ — по возможностям браузера
+async function exportFile(){
+  const W=DOC.defaultView||window,name=backupName();
+  if(typeof W.showSaveFilePicker==='function'){ // «Сохранить как…»: окно — первым, пока действует касание
+    let h;
+    try{h=await W.showSaveFilePicker({suggestedName:name,types:[{description:'Резервная копия калькулятора',accept:{'application/json':['.json']}}]});}
+    catch(e){
+      if(e&&e.name==='AbortError')return; // окно закрыли — молча
+      writeDownload(backupText(),name);backupDone('Окно сохранения не открылось — копия скачана в «Загрузки»: '+name);return;
+    }
+    try{await writeHandle(h,backupText());backupDone('Резервная копия сохранена: '+(h.name||name));}
+    catch(e){
+      if(await confirmBox('Не удалось записать файл',`Причина: ${(e&&e.message)||e}. Выберите другое место или скачайте копию в «Загрузки».`,'Скачать в «Загрузки»')==='ok'){
+        writeDownload(backupText(),name);backupDone('Резервная копия скачана в «Загрузки»: '+name);
+      }
+    }
+    return;
+  }
+  const text=backupText(),N=W.navigator;let file=null;
+  try{file=new File([text],name,{type:'application/json'});}catch(e){}
+  if(file&&N.canShare&&N.share&&N.canShare({files:[file]})){ // системное «Поделиться»
+    try{await N.share({files:[file],title:name});backupDone('Копия передана — проверьте, что файл сохранился: '+name);}
+    catch(e){
+      if(e&&e.name==='AbortError')return;
+      writeDownload(text,name);backupDone('«Поделиться» не сработало — копия скачана в «Загрузки»: '+name);
+    }
+    return;
+  }
+  writeDownload(text,name);backupDone('Резервная копия скачана в «Загрузки»: '+name);
 }
 // Разбор файла: обычная копия (app = calc) или файл синхронизации calc/index.json, скачанный с GitHub
 function parseBackup(text){
@@ -1925,7 +1958,7 @@ $('#menuBtn').onclick=async()=>{
   if(k==='sy')syncNow();
   else if(k==='note')noteDlg(null);
   else if(k==='tr')trashDlg();
-  else if(k==='bk')makeBackup();
+  else if(k==='bk')exportFile();
   else if(k==='rs')restoreBackup();
   else if(k==='brk'){pendingBrk=!pendingBrk;render();scrollBottom();}
   else if(k==='pick')pickByLabel('');
