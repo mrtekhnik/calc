@@ -151,7 +151,10 @@ body.m-line #lines{margin-top:0}
 body.m-line .ln{display:none;font-size:22px;padding:2px 4px;white-space:nowrap;overflow:hidden;justify-content:flex-end}
 body.m-line .ln .in{white-space:nowrap}
 /* видна только текущая строка: строка ввода (пустая — «0») или строка истории, выбранная стрелками ↑ ↓ */
-body.m-line .ln.draft.cur,body.m-line .ln.act:not(.draft){display:flex}
+body.m-line .ln.draft.cur,body.m-line .ln.act:not(.draft),body.m-line .ln.lsel{display:flex}
+body.m-line.lnote .ln.draft{display:none!important}
+body.m-line .ln.lsel .in{min-width:0;flex:1}
+body.m-line .ln.lsel .note{font-size:.8em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 0 0 8px}
 body.m-line .pv{display:inline;font-size:1em;margin-left:.3em;color:var(--acc)}
 body.m-line .ln.act{background:none}
 body.m-line #mFab{display:flex;position:absolute;left:4px;top:50%;transform:translateY(-50%);width:36px;height:36px;border-radius:9px;align-items:center;justify-content:center;color:var(--muted);z-index:3}
@@ -279,7 +282,7 @@ body.m-line #mFab{display:flex;position:absolute;left:4px;top:50%;transform:tran
 <script src="core.js"></script>
 <script>
 'use strict';
-const APP_VERSION='5.6',APP_DATE='08.12.2026';
+const APP_VERSION='5.7',APP_DATE='08.12.2026';
 const C=window.CalcCore;
 // DOC/WIN — документ и окно, где сейчас показан калькулятор (основное окно или мини-окно поверх всех окон)
 let DOC=document,WIN=window;
@@ -940,8 +943,11 @@ function render(){
     n.classList.toggle('hidden',!ok);
     n.classList.toggle('found',!!query&&ok);
     n.classList.toggle('pick',!!picked&&picked.has(l.id));
+    n.classList.toggle('lsel',lineNote===l.id);
     place(n);
   });
+  if(lineNote&&!(inLine()&&byId(lineNote)&&!byId(lineNote).del))lineNote=null;
+  DOC.body.classList.toggle('lnote',!!lineNote);
   if(pendingBrk&&!query)header('h:pending','новый расчёт');
   let d=nodes.get('draft');
   if(!d){d=DOC.createElement('div');d.className='ln draft';d.dataset.id='draft';nodes.set('draft',d);}
@@ -1433,9 +1439,21 @@ function disarmDel(){
   const n=DOC.querySelector(`.ln[data-id="${delArm.id}"]`);if(n)n.classList.remove('delarm');
   delArm=null;
 }
+// «Одна строка» в мини-окне: заметка, выбранная стрелками ↑ ↓ (только просмотр; Delete дважды — удалить, Esc или ввод — к строке ввода)
+let lineNote=null;
+const inLine=()=>!!pip&&S.miniMode==='line';
 function onKey(e){
   lastTap=null;
   if(delArm&&e.key!=='Delete'&&e.key!=='Shift')disarmDel();
+  if(lineNote&&!(e.key==='ArrowUp'||e.key==='ArrowDown'||['Shift','Control','Alt','Meta'].includes(e.key)||e.ctrlKey||e.metaKey)&&$('#dlg').classList.contains('hidden')){
+    if(!inLine()){lineNote=null;}
+    else if(e.key==='Delete'){
+      e.preventDefault();const id=lineNote;
+      if(delArm&&delArm.id===id&&now()-delArm.t<3000){disarmDel();lineNote=null;deleteLine(id);}else armDel(id);
+      return;
+    }else if(e.key==='Escape'||e.key==='Enter'){e.preventDefault();lineNote=null;changed();return;}
+    else{lineNote=null;render();} // ввод — снова в строке ввода
+  }
   if(e.key==='F1'){e.preventDefault();openHelp();return;}
   if(e.key==='F2'&&$('#dlg').classList.contains('hidden')){e.preventDefault();noteDlg(null);return;} // новая заметка
   if((e.key==='#'||e.key==='№')&&$('#dlg').classList.contains('hidden')&&!(e.target&&e.target.tagName==='INPUT')){e.preventDefault();noteDlg(null);return;} // заметка, которая начинается с цифр
@@ -1501,10 +1519,13 @@ function onKey(e){
   }
   else if(e.key==='ArrowUp'||e.key==='ArrowDown'){
     e.preventDefault();
-    const L=vis().filter(l=>l.note===undefined);if(!L.length)return; // заметки стрелками не выбираются
-    const i=ed.id==='draft'?L.length:L.findIndex(l=>l.id===ed.id);
+    const L=vis().filter(l=>inLine()||l.note===undefined);if(!L.length)return; // заметки стрелками выбираются только в «одной строке»
+    const i=lineNote?L.findIndex(l=>l.id===lineNote):ed.id==='draft'?L.length:L.findIndex(l=>l.id===ed.id);
     const j=e.key==='ArrowUp'?Math.max(0,i-1):i+1;
-    if(j>=L.length)activate('draft');else activate(L[j].id);
+    lineNote=null;
+    if(j>=L.length)activate('draft');
+    else if(L[j].note!==undefined){if(ed.id!=='draft')leaveEdit();lineNote=L[j].id;changed();}
+    else activate(L[j].id);
     return;
   }
   if(k!==null){e.preventDefault();key(k);}

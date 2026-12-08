@@ -789,6 +789,25 @@ const clean = s => s.replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
   await mw.keyboard.press('Delete'); await mw.keyboard.press('Delete');
   eq('мини: Delete после нажатия мышью удаляет строку', await m.evaluate(() => vis().length), nLine - 1);
   await mw.keyboard.press('Control+z');
+  // заметки в «одной строке»: ↑ ↓ доходят и до них
+  await m.evaluate(() => { addNote('Лист 3 мм — 4 шт'); });
+  await mw.keyboard.press('Escape');
+  const vLine = () => mw.$$eval('#lines .ln', ns => ns.filter(n => getComputedStyle(n).display !== 'none').map(n => n.textContent.replace(/\s+/g, ' ').trim()));
+  await mw.keyboard.press('ArrowUp');
+  eq('мини, одна строка: заметка видна', await vLine(), ['Лист 3 мм — 4 шт']);
+  await mw.keyboard.press('ArrowUp');
+  eq('мини, одна строка: дальше — строка истории', (await vLine()).length === 1 && (await vLine())[0].includes('='), true);
+  await mw.keyboard.press('ArrowDown');
+  eq('мини, одна строка: ↓ снова заметка', await vLine(), ['Лист 3 мм — 4 шт']);
+  await mw.keyboard.press('ArrowDown');
+  eq('мини, одна строка: ↓ — строка ввода', await m.evaluate(() => [ed.id, lineNote]), ['draft', null]);
+  await mw.keyboard.press('ArrowUp'); await mw.keyboard.press('5');
+  eq('мини, одна строка: ввод с заметки — в строку ввода', [await m.evaluate(() => lineNote), clean(await mw.evaluate(() => document.querySelector('#lines .ln.draft').textContent))], [null, '5']);
+  await mw.keyboard.press('Escape');
+  const nN = await m.evaluate(() => vis().length);
+  await mw.keyboard.press('ArrowUp'); await mw.keyboard.press('Delete'); await mw.keyboard.press('Delete');
+  eq('мини, одна строка: Delete дважды удаляет заметку', [await m.evaluate(() => vis().length), await m.evaluate(() => lineNote)], [nN - 1, null]);
+  await m.evaluate(() => { const n = lines.find(l => l.note === 'Лист 3 мм — 4 шт'); lines.splice(lines.indexOf(n), 1); changed(); }); // убрать тестовую заметку совсем
   await mw.click('#mFab');
   eq('мини: снова обычный режим', await mw.evaluate(() => document.body.classList.contains('m-full')), true);
   // свернуть в полоску и развернуть
@@ -977,7 +996,7 @@ const clean = s => s.replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
   await d.waitForFunction(() => navigator.serviceWorker.controller !== null || navigator.serviceWorker.ready, null, {timeout: 5000});
   await d.evaluate(() => navigator.serviceWorker.ready);
   await d.waitForTimeout(800);
-  eq('кэш', await d.evaluate(async () => (await caches.keys()).filter(k => k.startsWith('calc-'))), ['calc-5.6']);
+  eq('кэш', await d.evaluate(async () => (await caches.keys()).filter(k => k.startsWith('calc-'))), ['calc-5.7']);
   eq('справка в офлайн-кэше', await d.evaluate(async () => !!(await (await caches.open((await caches.keys()).find(k => k.startsWith('calc-')))).match('help.part'))), true);
 
   eq('ошибок JS нет', errors, []);
