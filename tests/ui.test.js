@@ -752,6 +752,11 @@ const clean = s => s.replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
   eq('мини: история в мини-окне', clean(await mw.$eval('#lines .ln', n => n.textContent)), '6 × 7 = 42');
   eq('мини: в основном окне заглушка', clean(await m.textContent('#miniNote')), 'Калькулятор открыт в мини-окне поверх всех оконВернуть сюда');
   eq('мини: узкая раскладка (клавиатура снизу)', await mw.$eval('main', n => getComputedStyle(n).flexDirection), 'column');
+  const fsz = W => W.evaluate(() => { const f = s => getComputedStyle(document.querySelector(s)).fontSize; return [f('#lines .ln:not(.draft)'), f('#lines .ln.draft'), f('#pad .k[data-k="7"]'), f('#pad .k.eq')]; });
+  eq('мини: размеры как в основном окне ПК', await fsz(mw), ['24px', '30px', '21px', '26px']);
+  await m.evaluate(() => { S.pcZoom = 80; S.keyZoom = 90; applySettings(); });
+  eq('мини: настройки размеров действуют так же', await fsz(mw), ['19.2px', '24px', '18.9px', '23.4px']);
+  await m.evaluate(() => { delete S.pcZoom; delete S.keyZoom; applySettings(); });
   for (const ch of '+8') await mw.keyboard.press(ch);
   await mw.click('#pad [data-k="="]:visible');
   eq('мини: расчёт в мини-окне', clean((await mw.$$eval('#lines .ln:not(.draft)', ns => ns.map(n => n.textContent)))[1]), '42 + 8 = 50');
@@ -933,6 +938,7 @@ const clean = s => s.replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
     e.on('pageerror', x => errors.push('экспорт: ' + x.message));
     await e.goto(process.argv[2]); await e.evaluate(() => localStorage.clear()); await e.reload();
     await e.evaluate(() => { for (const k of ['6', '×', '7']) key(k); key('='); });
+    eq('телефон: размеры прежние', await e.evaluate(() => { const f = s => getComputedStyle(document.querySelector(s)).fontSize; return [f('#lines .ln:not(.draft)'), f('#lines .ln.draft'), f('#pad .k[data-k="7"]'), f('#pad .k.eq')]; }), ['26px', '34px', '25px', '32px']);
     const nameRe = /^calc-\d{4}-\d\d-\d\d_\d\d-\d\d\.json$/;
     const run = async mode => {
       await e.evaluate(m => { window.__mode = m; window.__log = []; window.__written = window.__shared = undefined; S.lastBackup = 0; }, mode);
@@ -971,7 +977,7 @@ const clean = s => s.replace(/[  ]/g, ' ').replace(/\s+/g, ' ').trim();
   await d.waitForFunction(() => navigator.serviceWorker.controller !== null || navigator.serviceWorker.ready, null, {timeout: 5000});
   await d.evaluate(() => navigator.serviceWorker.ready);
   await d.waitForTimeout(800);
-  eq('кэш', await d.evaluate(async () => (await caches.keys()).filter(k => k.startsWith('calc-'))), ['calc-5.5']);
+  eq('кэш', await d.evaluate(async () => (await caches.keys()).filter(k => k.startsWith('calc-'))), ['calc-5.6']);
   eq('справка в офлайн-кэше', await d.evaluate(async () => !!(await (await caches.open((await caches.keys()).find(k => k.startsWith('calc-')))).match('help.part'))), true);
 
   eq('ошибок JS нет', errors, []);
